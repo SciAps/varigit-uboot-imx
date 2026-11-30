@@ -2010,7 +2010,7 @@ enum env_location arch_env_get_location(enum env_operation op, int prio)
 
 	if (dev == USB_BOOT && IS_ENABLED(CONFIG_ENV_IS_IN_MMC)) {
 		if (prio == 0)
-			return ENVL_NOWHERE;
+			return (op == ENVOP_SAVE ? ENVL_MMC : ENVL_NOWHERE);
 
 		if (prio == 1)
 			return ENVL_MMC;
