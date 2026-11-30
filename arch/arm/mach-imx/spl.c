@@ -459,7 +459,10 @@ int board_handle_rdc_config(void *fdt_addr, const char *config_name, void *dst_a
 
 	node = fdt_node_offset_by_compatible(fdt_addr, -1, "imx8m,mcu_rdc");
 	if (node < 0) {
-		printf("Failed to find node!, err: %d!\n", node);
+		if (node == -FDT_ERR_NOTFOUND)
+			debug("Optional MCU RDC configuration not found\n");
+		else
+			printf("Failed to find MCU RDC node, err: %d\n", node);
 		ret = -1;
 		goto exit;
 	}
