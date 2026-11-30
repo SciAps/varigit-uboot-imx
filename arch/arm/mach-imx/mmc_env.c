@@ -23,8 +23,11 @@ int mmc_get_env_dev(void)
 	u8 boot_type = (*p)->boot_dev_type;
 
 	/* If not boot from sd/mmc, use default value */
-	if ((boot_type != BOOT_TYPE_SD) && (boot_type != BOOT_TYPE_MMC))
+	if ((boot_type != BOOT_TYPE_SD) && (boot_type != BOOT_TYPE_MMC)) {
+		/* Use the configured environment device during USB provisioning. */
+		if (get_boot_device() == USB_BOOT)
+			return CONFIG_SYS_MMC_ENV_DEV;
 		return env_get_ulong("mmcdev", 10, CONFIG_SYS_MMC_ENV_DEV);
-
+	}
 	return board_mmc_get_env_dev(devno);
 }

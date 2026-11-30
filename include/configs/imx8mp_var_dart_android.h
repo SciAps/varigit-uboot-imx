@@ -25,6 +25,7 @@
 
 #define BOOT_ENV_SETTINGS \
 	"bootcmd=" \
+		"run set_sciaps_reset_apps; " \
 		"run cmaargs; " \
 		"run set_wifi_country_code; " \
 		"boota ${fastboot_dev}\0"
@@ -50,6 +51,12 @@
 			"setenv bootargs \"${bootargs} androidboot.wificountrycode=${wifi_country_code}\"; " \
 		"else " \
 			"setenv bootargs \"${bootargs} androidboot.wificountrycode=US\"; " \
+		"fi\0" \
+	"set_sciaps_reset_apps=" \
+		"if test \"${sciaps_reset_apps}\" = \"1\"; then " \
+			"setenv sciaps_reset_apps; " \
+			"saveenv; " \
+			"setenv bootargs \"${bootargs} androidboot.sciaps_reset_apps=1\"; " \
 		"fi\0"
 
 /* Enable mcu firmware flash */

@@ -264,13 +264,12 @@ int env_reload(void)
 		}
 
 		ret = drv->load();
-		if (ret)
+		if (ret && ret != -ENOMSG)
 			printf("Failed (%d)\n", ret);
-		else
+		else if (!ret)
 			printf("OK\n");
 
-		if (!ret)
-			return 0;
+		return ret;
 	}
 
 	return -ENODEV;

@@ -596,12 +596,64 @@ static void set_sciaps_no_wireless(char *cmd, char *response)
 	strcpy(response, "OKAY");
 }
 
+static void set_sciaps_reset_apps(char *cmd, char *response)
+{
+	const char *prefix = "set-sciaps-reset-apps ";
+	const char *value;
+	int ret;
+
+	if (strncmp(cmd, prefix, strlen(prefix))) {
+		strcpy(response, "FAILInvalid command");
+		return;
+	}
+
+	value = cmd + strlen(prefix);
+
+	if (strcmp(value, "0") && strcmp(value, "1")) {
+		strcpy(response, "FAILInvalid sciaps_reset_apps setting");
+		return;
+	}
+
+	if (env_select("MMC")) {
+		strcpy(response, "FAILFailed to select MMC");
+		return;
+	}
+
+	ret = env_reload();
+
+	/*
+	 * An invalid CRC is expected after UUU erases the environment.
+	 * The default environment has already been restored.
+	 */
+	if (ret && ret != -ENOMSG) {
+		printf("SciAps: Failed to load environment (%d)\n", ret);
+		strcpy(response, "FAILFailed to load environment");
+		return;
+	}
+
+	if (env_set("sciaps_reset_apps", value)) {
+		strcpy(response, "FAILFailed to set sciaps_reset_apps");
+		return;
+	}
+
+	if (env_save()) {
+		strcpy(response, "FAILFailed to save environment");
+		return;
+	}
+
+	printf("SciAps sciaps_reset_apps set to '%s'\n", value);
+	strcpy(response, "OKAY");
+}
+
 static void flashing(char *cmd, char *response)
 {
 	FbLockState status;
 	FbLockEnableResult result;
 
-	if (!strncmp(cmd, "set-sciaps-no-wireless ",
+	if (!strncmp(cmd, "set-sciaps-reset-apps ",
+		     strlen("set-sciaps-reset-apps "))) {
+		set_sciaps_reset_apps(cmd, response);
+	} else if (!strncmp(cmd, "set-sciaps-no-wireless ",
 		     strlen("set-sciaps-no-wireless "))) {
 		set_sciaps_no_wireless(cmd, response);
 	} else if (!strncmp(cmd, "set-wifi-country-code ",

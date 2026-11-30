@@ -252,6 +252,9 @@ static int get_single_var(char *cmd, char *response)
 	} else if (!strcmp_l1("no_wireless", cmd)) {
 		s = env_get("no_wireless");
 		strncat(response, s ? s : "N/A", chars_left);
+	} else if (!strcmp_l1("sciaps_reset_apps", cmd)) {
+		s = env_get("sciaps_reset_apps");
+		strncat(response, s ? s : "N/A", chars_left);
 	}
 #ifdef CONFIG_IMX_TRUSTY_OS
         else if(!strcmp_l1("at-attest-uuid", cmd)) {
