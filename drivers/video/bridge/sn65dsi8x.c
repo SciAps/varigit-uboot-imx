@@ -28,6 +28,20 @@
 #include <linux/kernel.h>
 #include <string.h>
 
+#define SN65DSI8x_DBG 0
+
+#if SN65DSI8x_DBG
+#define sn65dsi8x_info(dev, fmt, ...)	printf("sn65dsi8x(i) : " fmt, ##__VA_ARGS__)
+#else
+#define sn65dsi8x_info(dev, fmt, ...)	dev_info(dev, fmt, ##__VA_ARGS__)
+#endif
+
+#define sn65dsi8x_warn(dev, fmt, ...)	printf("sn65dsi8x(w) : " fmt, ##__VA_ARGS__)
+//#define sn65dsi8x_warn(dev, fmt, ...)	dev_warn(dev, fmt, ##__VA_ARGS__)
+#define sn65dsi8x_err(dev, fmt, ...)	printf("sn65dsi8x(e) : " fmt, ##__VA_ARGS__)
+//#define sn65dsi8x_err(dev, fmt, ...)	dev_err(dev, fmt, ##__VA_ARGS__)
+
+
 /* ID registers */
 #define REG_ID(n)								(0x00 + (n))
 
@@ -106,9 +120,12 @@
 #define SN65DSI83_MIN_LVDS_CLK_HZ				25000000U
 #define SN65DSI83_MAX_LVDS_CLK_HZ				154000000U
 
+#define SN65DSI8X_INIT_ATTEMPTS					3
+#define SN65DSI8X_RETRY_DELAY_MS				50
+
 enum sn65dsi8x_model {
 	SN65DSI83,
-    SN65DSI84,
+	SN65DSI84,
 };
 
 struct sn65dsi8x_priv {
@@ -139,7 +156,7 @@ static int sn65dsi8x_write(struct udevice *dev, u8 reg, u8 val)
 
 	ret = dm_i2c_reg_write(dev, reg, val);
 	if (ret)
-		dev_err(dev, "I2C write reg 0x%02x failed: %d\n", reg, ret);
+		sn65dsi8x_err(dev, "I2C write reg 0x%02x failed: %d\n", reg, ret);
 
 	return ret;
 }
@@ -150,7 +167,7 @@ static int sn65dsi8x_read(struct udevice *dev, u8 reg, u8 *val)
 
 	ret = dm_i2c_reg_read(dev, reg);
 	if (ret < 0) {
-		dev_err(dev, "I2C read reg 0x%02x failed: %d\n", reg, ret);
+		sn65dsi8x_err(dev, "I2C read reg 0x%02x failed: %d\n", reg, ret);
 		return ret;
 	}
 
@@ -221,7 +238,7 @@ static u8 sn65dsi8x_get_dsi_div(struct sn65dsi8x_priv *priv)
 	return div - 1;
 }
 
-static int sn65dsi8x_wait_pll_lock(struct udevice *dev)
+static int sn65dsi8x_wait_pll_enabled(struct udevice *dev)
 {
 	unsigned int timeout_us = 100000;
 	u8 val;
@@ -239,7 +256,7 @@ static int sn65dsi8x_wait_pll_lock(struct udevice *dev)
 		timeout_us -= 1000;
 	}
 
-	dev_err(dev, "PLL failed to lock\n");
+	sn65dsi8x_err(dev, "PLL failed to lock\n");
 	return -ETIMEDOUT;
 }
 
@@ -258,7 +275,7 @@ static int sn65dsi8x_dump_id(struct udevice *dev)
 	}
 
 	id[9] = '\0';
-	dev_info(dev, "ID: %s\n", id);
+	sn65dsi8x_info(dev, "ID: %s\n", id);
 
 	return 0;
 }
@@ -326,17 +343,17 @@ static int sn65dsi8x_configure(struct udevice *dev,
 
 	if (timing->pixelclock.typ < SN65DSI83_MIN_LVDS_CLK_HZ ||
 		timing->pixelclock.typ > SN65DSI83_MAX_LVDS_CLK_HZ) {
-		dev_err(dev, "unsupported LVDS pixel clock %u Hz\n",
+		sn65dsi8x_err(dev, "unsupported LVDS pixel clock %u Hz\n",
 			timing->pixelclock.typ);
 		return -EINVAL;
 	}
 
 	if (priv->dsi_lanes < 1 || priv->dsi_lanes > 4) {
-		dev_err(dev, "invalid DSI lane count %u\n", priv->dsi_lanes);
+		sn65dsi8x_err(dev, "invalid DSI lane count %u\n", priv->dsi_lanes);
 		return -EINVAL;
 	}
 
-	dev_info(dev,
+	sn65dsi8x_info(dev,
 		 "%ux%u pclk=%u Hz, lanes=%u, hfp=%u hsync=%u hbp=%u, vfp=%u vsync=%u vbp=%u\n",
 		 hactive, vactive, timing->pixelclock.typ, priv->dsi_lanes,
 		 hfp, hsync, hbp, vfp, vsync, vbp);
@@ -458,7 +475,7 @@ static int sn65dsi8x_configure(struct udevice *dev,
 		return ret;
 
 	if (hbp > 0xff || vbp > 0xff || hfp > 0xff || vfp > 0xff) {
-		dev_err(dev,
+		sn65dsi8x_err(dev,
 			"porch exceeds SN65DSI83 8-bit timing register range\n");
 		return -EINVAL;
 	}
@@ -488,19 +505,22 @@ static int sn65dsi8x_configure(struct udevice *dev,
 	if (ret)
 		return ret;
 
-	udelay(3000);
-
-	ret = sn65dsi8x_wait_pll_lock(dev);
+	ret = sn65dsi8x_wait_pll_enabled(dev);
 	if (ret) {
 		sn65dsi8x_write(dev, REG_RC_PLL_EN, 0x00);
 		return ret;
 	}
+
+	/* Allow the PLL to stabilize after PLL_EN_STAT is asserted. */
+	mdelay(10);
 
 	/* Trigger reset after CSR update. */
 	ret = sn65dsi8x_write(dev, REG_RC_RESET,
 				  REG_RC_RESET_SOFT_RESET);
 	if (ret)
 		return ret;
+
+	mdelay(10);
 
 	/*
 	 * Clear errors asserted during initialization.
@@ -523,42 +543,129 @@ static int sn65dsi8x_configure(struct udevice *dev,
 		return ret;
 
 	if (irq)
-		dev_warn(dev, "unexpected link status 0x%02x\n", irq);
-
-	priv->enabled = true;
+		sn65dsi8x_warn(dev, "unexpected link status 0x%02x\n", irq);
 
 	return 0;
 }
 
-static int sn65dsi8x_attach(struct udevice *dev)
+static int sn65dsi8x_verify_reg(struct udevice *dev,
+				   u8 reg, u8 expected, u8 mask)
+{
+	u8 val;
+	int ret;
+
+	ret = sn65dsi8x_read(dev, reg, &val);
+	if (ret)
+		return ret;
+
+	if ((val & mask) != (expected & mask)) {
+		sn65dsi8x_err(dev, "Register 0x%02x: read 0x%02x, expected 0x%02x, mask 0x%02x\n", reg, val, expected, mask);
+		return -EIO;
+	}
+
+	return 0;
+}
+
+static int sn65dsi8x_verify(struct udevice *dev, const struct display_timing *timing)
 {
 	struct sn65dsi8x_priv *priv = dev_get_priv(dev);
+	u8 expected;
+	int ret;
+
+	ret = sn65dsi8x_verify_reg(dev, REG_RC_PLL_EN, REG_RC_PLL_EN_PLL_EN, REG_RC_PLL_EN_PLL_EN);
+	if (ret)
+		return ret;
+
+	expected = REG_RC_LVDS_PLL_PLL_EN_STAT
+						| REG_RC_LVDS_PLL_LVDS_CLK_RANGE(sn65dsi8x_get_lvds_range(timing))
+						| REG_RC_LVDS_PLL_HS_CLK_SRC_DPHY;
+	ret = sn65dsi8x_verify_reg(dev, REG_RC_LVDS_PLL, expected, 0x8f);
+	if (ret)
+		return ret;
+
+	expected = REG_DSI_CLK_CHA_DSI_CLK_RANGE(sn65dsi8x_get_dsi_range(priv, timing));
+
+	ret = sn65dsi8x_verify_reg(dev, REG_DSI_CLK, expected, 0xff);
+	if (ret)
+		return ret;
+
+	expected = REG_RC_DSI_CLK_DSI_CLK_DIVIDER(sn65dsi8x_get_dsi_div(priv));
+
+	return sn65dsi8x_verify_reg(dev, REG_RC_DSI_CLK, expected, 0xfb);
+}
+
+static int sn65dsi8x_hw_reset(struct udevice *dev)
+{
+	struct sn65dsi8x_priv *priv = dev_get_priv(dev);
+	int ret;
+
+	priv->enabled = false;
+
+	if (!dm_gpio_is_valid(&priv->enable_gpio))
+		return 0;
+
+	ret = dm_gpio_set_value(&priv->enable_gpio, 0);
+	if (ret)
+		return ret;
+
+	mdelay(10);
+
+	ret = dm_gpio_set_value(&priv->enable_gpio, 1);
+	if (ret)
+		return ret;
+
+	mdelay(10);
+
+	return 0;
+}
+
+static int sn65dsi8x_init(struct udevice *dev, const struct display_timing *timing)
+{
+	struct sn65dsi8x_priv *priv = dev_get_priv(dev);
+	int attempt, ret;
+
+	for (attempt = 1; attempt <= SN65DSI8X_INIT_ATTEMPTS; attempt++) {
+		ret = sn65dsi8x_hw_reset(dev);
+		if (!ret)
+			ret = sn65dsi8x_dump_id(dev);
+		if (!ret)
+			ret = sn65dsi8x_configure(dev, timing);
+		if (!ret)
+			ret = sn65dsi8x_verify(dev, timing);
+
+		if (!ret) {
+			priv->enabled = true;
+			sn65dsi8x_info(dev, "Initialization verified (attempt %d/%d)\n", attempt, SN65DSI8X_INIT_ATTEMPTS);
+			return 0;
+		}
+
+		if (ret == -EINVAL)
+			return ret;
+
+		sn65dsi8x_warn(dev, "Initialization attempt %d/%d failed: %d\n", attempt, SN65DSI8X_INIT_ATTEMPTS, ret);
+
+		if (attempt < SN65DSI8X_INIT_ATTEMPTS)
+			mdelay(SN65DSI8X_RETRY_DELAY_MS);
+	}
+
+	sn65dsi8x_err(dev, "Failed to initialize bridge: %d\n", ret);
+
+	return ret;
+}
+
+static int sn65dsi8x_attach(struct udevice *dev)
+{
 	struct display_timing timing;
 	struct udevice *next;
 	int ret;
 
-	/*
-	 * EN low >= 10 ms, then high >= 10 ms before I2C accesses.
-	 */
-	if (dm_gpio_is_valid(&priv->enable_gpio)) {
-		dm_gpio_set_value(&priv->enable_gpio, 0);
-		mdelay(10);
-
-		dm_gpio_set_value(&priv->enable_gpio, 1);
-		mdelay(10);
-	}
-
-	ret = sn65dsi8x_dump_id(dev);
-	if (ret)
-		return ret;
-
 	ret = video_link_get_display_timings(&timing);
 	if (ret) {
-		dev_err(dev, "failed to get display timing: %d\n", ret);
+		sn65dsi8x_err(dev, "failed to get display timing: %d\n", ret);
 		return ret;
 	}
 
-	ret = sn65dsi8x_configure(dev, &timing);
+	ret = sn65dsi8x_init(dev, &timing);
 	if (ret)
 		return ret;
 
@@ -594,7 +701,7 @@ static int sn65dsi8x_set_backlight(struct udevice *dev, int percent)
 
 		ret = panel_enable_backlight(next);
 		if (ret)
-			dev_err(dev, "failed to enable downstream panel: %d\n",
+			sn65dsi8x_err(dev, "failed to enable downstream panel: %d\n",
 				ret);
 		return ret;
 	}
@@ -607,7 +714,7 @@ static int sn65dsi8x_check_timing(struct udevice *dev,
 {
 	if (timing->pixelclock.typ < SN65DSI83_MIN_LVDS_CLK_HZ ||
 		timing->pixelclock.typ > SN65DSI83_MAX_LVDS_CLK_HZ) {
-		dev_err(dev, "LVDS pixel clock %u Hz outside 25..154 MHz\n",
+		sn65dsi8x_err(dev, "LVDS pixel clock %u Hz outside 25..154 MHz\n",
 			timing->pixelclock.typ);
 		return -EINVAL;
 	}
@@ -630,7 +737,7 @@ static int sn65dsi8x_probe(struct udevice *dev)
 	ret = gpio_request_by_name(dev, "enable-gpios", 0,
 				   &priv->enable_gpio, GPIOD_IS_OUT);
 	if (ret && ret != -ENOENT) {
-		dev_err(dev, "failed to get enable GPIO: %d\n", ret);
+		sn65dsi8x_err(dev, "failed to get enable GPIO: %d\n", ret);
 		return ret;
 	}
 
@@ -665,12 +772,12 @@ static int sn65dsi8x_probe(struct udevice *dev)
 			 !strcmp(mapping, "vesa-24"))
 			priv->lvds_format_jeida = false;
 		else {
-			dev_warn(dev, "unknown LVDS mapping '%s', using SPWG24\n",
+			sn65dsi8x_warn(dev, "unknown LVDS mapping '%s', using SPWG24\n",
 				 mapping);
 		}
 	}
 
-	dev_info(dev, "DSI lanes=%u, LVDS=%s\n",
+	sn65dsi8x_info(dev, "DSI lanes=%u, LVDS=%s\n",
 		priv->dsi_lanes,
 		priv->lvds_format_jeida ? "JEIDA24" : "SPWG24");
 
